@@ -758,6 +758,37 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
     return updatedTask;
   };
 
+  const handleRescheduleTask = (taskId: string, dueDate: string) => {
+    const task = tasks.find((item) => item.id === taskId);
+    if (!task || task.dueDate === dueDate) return;
+
+    if (isPreview) {
+      const updatedTask = { ...task, dueDate };
+      setTasks((current) => current.map((item) => item.id === taskId ? updatedTask : item));
+      setSelectedTask((current) => current?.id === taskId ? updatedTask : current);
+      showToast(`“${task.title}” moved to ${dueDate}.`);
+      return;
+    }
+
+    if (!authUser?.uid) {
+      showToast('Sign in before rescheduling a task.', 'error');
+      return;
+    }
+
+    void updateUserTask(taskId, { dueDate }, authUser.uid)
+      .then((updatedTask) => {
+        setTasks((current) => current.map((item) => item.id === taskId ? updatedTask : item));
+        setSelectedTask((current) => current?.id === taskId ? updatedTask : current);
+        showToast(`“${task.title}” moved to ${dueDate}.`);
+      })
+      .catch((error: unknown) => {
+        showToast(
+          error instanceof Error ? error.message : 'Unable to reschedule this task.',
+          'error'
+        );
+      });
+  };
+
   const handleAddCheckpoint = async (
     task: SampleTask,
     note: string
@@ -992,6 +1023,8 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
                     basePath={basePath}
                     user={user}
                     tasks={filteredTasks}
+                    events={calendar.events}
+                    onRescheduleTask={handleRescheduleTask}
                     categories={categoriesState.categories}
                     dashboard={dashboard}
                     now={isPreview ? PREVIEW_NOW : undefined}
