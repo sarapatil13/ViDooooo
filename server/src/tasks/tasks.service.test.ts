@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { ForbiddenException, GoneException } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthenticatedUser } from '../auth/firebase-admin.service';

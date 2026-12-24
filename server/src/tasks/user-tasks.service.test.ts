@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { HttpException } from '@nestjs/common';

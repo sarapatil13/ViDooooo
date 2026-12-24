@@ -6,6 +6,8 @@ import {
   BENCHMARK_DATE_TIME,
 } from '../../../data/sampleTasks';
 import { getHomeDashboardTasks, HomeDashboardTasks } from '../../../data/taskFilters';
+import { getBusyDayInsight, getTaskInsights } from '../../../data/intelligentLayer';
+import type { CalendarEvent } from '../../../data/calendar';
 import { DEFAULT_CATEGORIES, type UserCategory } from '../../../data/categories';
 import { TaskInspectorPane } from '../TaskInspectorPane';
 import { Button, Select } from '../../../components/ui';
@@ -38,6 +40,8 @@ export interface HomeViewProps {
     email?: string;
   };
   tasks?: SampleTask[];
+  events?: CalendarEvent[];
+  onRescheduleTask?: (taskId: string, dueDate: string) => void;
   categories?: UserCategory[];
   dashboard?: HomeDashboardTasks;
   initialTab?: 'dashboard' | 'tasks';
@@ -69,6 +73,16 @@ function formatShortDate(dateStr: string): string {
   return new Date(parts[0], parts[1] - 1, parts[2]).toLocaleDateString('en-GB', {
     day: 'numeric',
     month: 'short',
+  });
+}
+
+function formatWeekdayDate(dateStr: string): string {
+  const parts = dateStr.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return dateStr;
+  return new Date(parts[0], parts[1] - 1, parts[2]).toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
   });
 }
 
@@ -110,6 +124,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   isPreview = true,
   now: nowProp,
   tasks,
+  events = [],
+  onRescheduleTask,
   categories = DEFAULT_CATEGORIES,
   dashboard: propDashboard,
   initialTab = 'dashboard',
@@ -158,6 +174,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [quickTitle, setQuickTitle] = useState('');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [dismissedInsightIds, setDismissedInsightIds] = useState<Set<string>>(() => new Set());
+  const [insightTargetDates, setInsightTargetDates] = useState<Record<string, string>>({});
+
+  const busyDayInsight = useMemo(() => getBusyDayInsight(taskPool, events, now), [taskPool, events, now]);
+  const visibleInsights = busyDayInsight && !dismissedInsightIds.has(busyDayInsight.id)
+    ? [busyDayInsight]
+    : [];
+  const visibleTaskInsights = useMemo(
+    () => getTaskInsights(taskPool, now).filter((insight) => !dismissedInsightIds.has(insight.id)),
+    [taskPool, now, dismissedInsightIds]
+  );
 
   useEffect(() => {
     setStatusFilter(initialStatus ?? (initialTab === 'tasks' ? 'all' : 'today'));
@@ -1230,20 +1257,110 @@ export const HomeView: React.FC<HomeViewProps> = ({
               )}
             </div>
 
-            {/* 3. Soft Lavender Focus Tip Card (Momentum .focus) */}
-            <div className="rounded-[19px] bg-[var(--lavender)] border border-[var(--lavender-line)] p-5 flex items-start gap-3">
-              <span className="w-8 h-8 rounded-[9px] bg-[var(--lavender-icon)] text-[var(--lavender-ink)] flex items-center justify-center shrink-0">
-                <Sparkles className="w-4 h-4" />
-              </span>
-              <div className="min-w-0">
-                <h3 className="font-display font-bold text-[15px] text-[var(--lavender-ink)] leading-snug">
-                  One thing at a time.
-                </h3>
-                <p className="text-[12px] text-[var(--lavender-body)] leading-relaxed mt-1">
-                  Pick your top priority, leave a short checkpoint note, and protect your calm focus.
-                </p>
-              </div>
-            </div>
+            {visibleInsights.map((insight) => (
+              <section
+                key={insight.id}
+                aria-label="Busy-day warning"
+                className="rounded-[19px] bg-[var(--lavender)] border border-[var(--lavender-line)] p-5 space-y-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[var(--lavender-ink)]">
+                    <span className="w-8 h-8 rounded-[9px] bg-[var(--lavender-icon)] flex items-center justify-center shrink-0">
+                      <Sparkles className="w-4 h-4" aria-hidden="true" />
+                    </span>
+                    <div>
+                      <h3 className="font-display font-bold text-[15px] leading-snug">{formatWeekdayDate(insight.date)} looks busy</h3>
+                      <p className="text-[11px] text-[var(--lavender-body)]">
+                        {insight.taskCount} active {insight.taskCount === 1 ? 'task' : 'tasks'} and {insight.eventCount} {insight.eventCount === 1 ? 'calendar event' : 'calendar events'} · {insight.taskCount + insight.eventCount} commitments
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDismissedInsightIds((current) => new Set(current).add(insight.id))}
+                    aria-label="Dismiss busy-day warning"
+                    className="shrink-0 rounded-md p-1 text-[var(--muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+                {insight.candidates.length ? (
+                  <ul className="space-y-2">
+                    {insight.candidates.map(({ task, targetDate, targetDates }) => {
+                      const selectedTargetDate = insightTargetDates[task.id] ?? targetDate;
+                      return (
+                        <li key={task.id} className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] bg-[var(--surface)]/75 border border-[var(--lavender-line)] p-2.5">
+                          <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-[var(--ink)]" title={task.title}>{task.title}</span>
+                          <div className="flex items-center gap-1.5">
+                            <label className="sr-only" htmlFor={`move-date-${task.id}`}>Choose a lighter date for {task.title}</label>
+                            <select
+                              id={`move-date-${task.id}`}
+                              value={selectedTargetDate}
+                              onChange={(event) => setInsightTargetDates((current) => ({ ...current, [task.id]: event.target.value }))}
+                              className="max-w-[110px] rounded-[7px] border border-[var(--lavender-line)] bg-[var(--surface)] px-1.5 py-1.5 text-[10px] font-semibold text-[var(--ink)]"
+                            >
+                              {targetDates.map((date) => <option key={date} value={date}>{formatWeekdayDate(date)}</option>)}
+                            </select>
+                            <button
+                              type="button"
+                              disabled={!onRescheduleTask}
+                              onClick={() => onRescheduleTask?.(task.id, selectedTargetDate)}
+                              className="shrink-0 rounded-[8px] bg-[var(--surface)] border border-[var(--lavender-line)] px-2 py-1.5 text-[10px] font-bold text-[var(--lavender-ink)] hover:bg-[var(--lavender-icon)] disabled:opacity-50 cursor-pointer"
+                              aria-label={`Move ${task.title} to ${formatWeekdayDate(selectedTargetDate)}`}
+                            >
+                              Move
+                            </button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="text-[11px] leading-relaxed text-[var(--lavender-body)]">
+                    I couldn’t find a lighter day in the next week for a safe move. Review the date before changing anything.
+                  </p>
+                )}
+              </section>
+            ))}
+            {visibleTaskInsights.map((insight) => {
+              const task = taskPool.find((item) => item.id === insight.taskId);
+              if (!task) return null;
+              return (
+                <section
+                  key={insight.id}
+                  aria-label={insight.kind === 'deadline' ? 'Deadline warning' : 'Stale-task reminder'}
+                  className="rounded-[19px] bg-[var(--lavender)] border border-[var(--lavender-line)] p-4 flex items-start gap-3"
+                >
+                  <span className="w-8 h-8 rounded-[9px] bg-[var(--lavender-icon)] text-[var(--lavender-ink)] flex items-center justify-center shrink-0">
+                    <Sparkles className="w-4 h-4" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="font-display font-bold text-[13px] text-[var(--lavender-ink)] leading-snug">{insight.title}</h3>
+                    <p className="text-[11px] text-[var(--lavender-body)] leading-relaxed mt-1">{insight.reason}</p>
+                    <div className="flex items-center gap-3 mt-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedTaskId(task.id);
+                          setInspectorOpen(true);
+                        }}
+                        className="text-[11px] font-bold text-[var(--lavender-ink)] underline underline-offset-2 cursor-pointer"
+                      >
+                        Open task
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDismissedInsightIds((current) => new Set(current).add(insight.id))}
+                        aria-label={`Dismiss ${insight.kind === 'deadline' ? 'deadline warning' : 'stale-task reminder'} for ${task.title}`}
+                        className="text-[11px] font-semibold text-[var(--lavender-body)] hover:text-[var(--lavender-ink)] cursor-pointer"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  </div>
+                </section>
+              );
+            })}
           </aside>
         </div>
       </div>
